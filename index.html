@@ -58,15 +58,16 @@
       <div class="tile"><span class="number" id="seconds">00</span><span class="unit">Seconds</span></div>
     </section>
     <p id="message" aria-live="polite">The countdown is ticking… 🎆</p>
-    <footer>PHILIPPINE TIME · UTC+8</footer>
+    <footer><label>Time zone <select id="zone"></select></label></footer>
   </main>
   <script>
     // Always count down to the next January 1 at midnight in the Philippines (UTC+8).
+    let off = 8; // hours ahead of UTC on January 1
     function getNextNewYear() {
       const now = new Date();
       // Read the year on the Philippine calendar, not the UTC one.
-      const year = new Date(now.getTime() + 8 * 3600000).getUTCFullYear() + 1;
-      return { year, timestamp: Date.parse(`${year}-01-01T00:00:00+08:00`) };
+      const year = new Date(now.getTime() + off * 3600000).getUTCFullYear() + 1;
+      return { year, timestamp: Date.UTC(year, 0, 1) - off * 3600000 };
     }
     let nextNewYear = getNextNewYear();
     document.getElementById("year").textContent = nextNewYear.year;
@@ -92,6 +93,154 @@
     }
     update();
     setInterval(update, 1000);
+  </script>
+<style>
+    #party, #big { display: none; margin: 0; color: #e7c77d; line-height: 1.1; }
+    #party { font-size: clamp(2.6rem, 12vw, 6rem); animation: pulse 1.2s ease-in-out infinite; }
+    #big { font-size: min(55vw, 55vh); font-variant-numeric: tabular-nums; animation: pulse 1s infinite; }
+    .celebrate #party, .final #big { display: block; }
+    :is(.celebrate, .final) main > :not(#party, #big, footer) { display: none; }
+    #zone { margin-left: 6px; padding: 8px; border-radius: 10px; border: 1px solid #ffffff40; background: #11182c; color: #fff; font: inherit; font-size: 1rem; }
+    main { padding-bottom: 60px; }
+    #pick { display: none; position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      padding: 10px 18px; border: 1px solid #e7c77d; border-radius: 99px; color: #e7c77d; white-space: nowrap; cursor: pointer; }
+    #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #sound { position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      padding: 12px 20px; border: 0; border-radius: 99px; background: #e7c77d; color: #11182c; font: 700 1rem system-ui, sans-serif; white-space: nowrap; }
+    .shoot { position: fixed; top: 12%; left: -120px; width: 110px; height: 2px; background: linear-gradient(90deg, transparent, #fff); animation: shoot 6s linear infinite; }
+    .stars { animation: twinkle 3s ease-in-out infinite; }
+    @keyframes shoot { 0% { transform: translate(0,0) rotate(20deg); } 25%,100% { transform: translate(130vw,45vw) rotate(20deg); } }
+    @keyframes twinkle { 50% { opacity: .2; } }
+    @keyframes pulse { 50% { transform: scale(1.07); } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .shoot { display: none; } }
+  </style>
+  <div class="shoot" aria-hidden="true"></div>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <button id="sound" type="button">🔊 Tap to turn on music</button>
+  <label id="pick">🎧 Use my own song<input id="file" type="file" accept="audio/*" hidden></label>
+  <script>
+    (() => {
+      const c = document.getElementById("fx"), g = c.getContext("2d"), btn = document.getElementById("sound");
+      const make = (tag, id) => { const e = document.createElement(tag); e.id = id; document.querySelector("main").prepend(e); return e; };
+      const party = make("h1", "party"), big = make("div", "big");
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const test = location.hash === "#test";
+      const rehearsal = Date.now() + 32000;
+      let audio, on = false, bits = [], frame = 0, playedIntro = false, playedParty = false, lastBeep = 0;
+
+      function note(freq, at, len, vol = .18) {
+        const o = audio.createOscillator(), v = audio.createGain();
+        o.type = "triangle"; o.frequency.value = freq;
+        v.gain.setValueAtTime(vol, at); v.gain.exponentialRampToValueAtTime(.001, at + len);
+        o.connect(v).connect(audio.destination); o.start(at); o.stop(at + len);
+      }
+      // Auld Lang Syne (traditional): [semitones from middle C, beats]
+      function song() {
+        const tune = [[0,1],[5,1.5],[4,.5],[5,1],[9,1],[7,1.5],[5,.5],[7,1],[9,1],[5,1.5],[5,.5],[9,1],[12,1],[14,3],
+          [14,1],[12,1.5],[9,.5],[9,1],[5,1],[7,1.5],[5,.5],[7,1],[9,1],[5,1.5],[2,.5],[2,1],[0,1],[5,3]];
+        let at = audio.currentTime + .05;
+        for (const [n, b] of tune) { note(261.63 * 2 ** (n / 12), at, b * .55); at += b * .55; }
+      }
+      // Original dance track: a rising build-up, then the drop.
+      const hz = n => 261.63 * 2 ** (n / 12);
+      const beat = 60 / 140;
+      function build(seconds) {
+        const start = audio.currentTime + .05;
+        for (let t = 0; t < seconds; ) {
+          const p = t / seconds;
+          note(110, start + t, .12, .35);
+          note(hz([0, 4, 7, 12][Math.round(t / beat * 4) % 4] + Math.floor(p * 3) * 4), start + t, .12, .08 + p * .1);
+          t += p < .5 ? beat : p < .8 ? beat / 2 : beat / 4;
+        }
+      }
+      function drop() {
+        const start = audio.currentTime + .05, lead = [12, 12, 19, 16, 17, 16, 12, 14], bass = [-24, -19, -15, -17];
+        for (let i = 0; i < 64; i++) {
+          const t = start + i * beat / 2;
+          if (i % 2 === 0) note(70, t, .18, .5);
+          else note(hz(bass[Math.floor(i / 16)]), t, .2, .3);
+          note(hz(lead[i % 8] + [0, 5, 9, 7][Math.floor(i / 16)]), t, .2, .14);
+        }
+      }
+      let own = null;
+      const pick = document.getElementById("pick");
+      document.getElementById("file").onchange = async e => {
+        try {
+          own = await audio.decodeAudioData(await e.target.files[0].arrayBuffer());
+          pick.firstChild.textContent = "✅ Your song plays at zero";
+        } catch { pick.firstChild.textContent = "That file didn’t work, try another"; }
+      };
+      btn.onclick = () => {
+        audio = new (window.AudioContext || window.webkitAudioContext)();
+        audio.resume();
+        note(880, audio.currentTime, .4);
+        btn.textContent = "🎵 Music ready, keep this page open";
+        setTimeout(() => { btn.remove(); pick.style.display = "block"; }, 1500);
+      };
+      function burst() {
+        const x = c.width * (.1 + Math.random() * .8), y = c.height * (.1 + Math.random() * .45), h = Math.random() * 360;
+        for (let i = 0; i < 90; i++) {
+          const a = Math.random() * 6.283, v = 1 + Math.random() * 5;
+          bits.push({ x, y, dx: Math.cos(a) * v, dy: Math.sin(a) * v, h, life: 1 });
+        }
+      }
+      function draw() {
+        if (c.width !== innerWidth || c.height !== innerHeight) { c.width = innerWidth; c.height = innerHeight; }
+        g.clearRect(0, 0, c.width, c.height);
+        if (!on) { bits = []; return; }
+        if (frame++ % 25 === 0) burst();
+        if (frame % 4 === 0) bits.push({ x: Math.random() * c.width, y: -10, dx: Math.random() * 2 - 1, dy: 1, h: Math.random() * 360, life: 2, paper: true });
+        bits = bits.filter(b => b.life > 0);
+        for (const b of bits) {
+          b.x += b.dx; b.y += b.dy; b.dy += .03; b.dx *= .99; b.life -= .012;
+          if (b.paper) b.dy = Math.min(b.dy, 2.5);
+          g.fillStyle = `hsla(${b.h}, 100%, 68%, ${Math.max(0, Math.min(b.life, 1))})`;
+          if (b.paper) g.fillRect(b.x, b.y, 7, 4 + 5 * Math.abs(Math.sin(b.y / 12)));
+          else { g.beginPath(); g.arc(b.x, b.y, 2.5, 0, 6.283); g.fill(); }
+        }
+        requestAnimationFrame(draw);
+      }
+      function check() {
+        const ph = new Date(Date.now() + off * 3600000);
+        const jan1 = !test && ph.getUTCMonth() === 0 && ph.getUTCDate() === 1;
+        const left = test ? rehearsal - Date.now() : nextNewYear.timestamp - Date.now();
+        const show = jan1 || (test && left <= 0);
+        const final = !show && left > 0 && left <= 10000;
+        const secs = Math.ceil(left / 1000);
+        party.textContent = `Happy New Year ${test ? 2027 : ph.getUTCFullYear()}! 🎉`;
+        big.textContent = secs;
+        document.body.classList.toggle("celebrate", show);
+        document.body.classList.toggle("final", final);
+        if (audio) {
+          if (!show && left > 0 && left <= 30000 && left > 1000 && !playedIntro) { playedIntro = true; build(left / 1000); }
+          if (final && secs !== lastBeep) { lastBeep = secs; note(1047, audio.currentTime, .2, .3); }
+          if (show && !playedParty) { playedParty = true;
+            if (own) { const src = audio.createBufferSource(); src.buffer = own; src.connect(audio.destination); src.start(); }
+            else { drop(); setTimeout(song, 64 * beat / 2 * 1000); }
+          }
+        }
+        if (show !== on) { on = show; if (on && !calm) draw(); else g.clearRect(0, 0, c.width, c.height); }
+      }
+      const zone = document.getElementById("zone");
+      const zones = [["Philippines", 8], ["New Zealand", 13], ["Sydney", 11], ["Japan / Korea", 9], ["Thailand / Vietnam", 7], ["India", 5.5],
+        ["Dubai", 4], ["Saudi Arabia / Qatar", 3], ["Central Europe", 1], ["London", 0], ["New York", -5], ["Los Angeles", -8], ["Hawaii", -10],
+        ["My phone’s time", -new Date(new Date().getFullYear() + 1, 0, 1).getTimezoneOffset() / 60]];
+      for (const [name] of zones) zone.add(new Option(name));
+      function setZone() {
+        off = zones[zone.selectedIndex][1];
+        nextNewYear = getNextNewYear();
+        document.getElementById("year").textContent = nextNewYear.year;
+        playedIntro = playedParty = false;
+        try { localStorage.setItem("zone", zone.value); } catch {}
+        update(); check();
+      }
+      zone.onchange = setZone;
+      try { zone.value = localStorage.getItem("zone") || "Philippines"; } catch {}
+      if (zone.selectedIndex < 0) zone.selectedIndex = 0;
+      setZone();
+      setInterval(check, 100);
+      addEventListener("hashchange", () => location.reload());
+    })();
   </script>
 </body>
 </html>
